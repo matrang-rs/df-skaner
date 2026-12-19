@@ -45,7 +45,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Сканер маркировки</h1><span class="ver">v2</span></div>
+<div class="top"><h1>🏷 Сканер маркировки</h1><span class="ver">v3</span></div>
 
 <div class="cam" id="cam">
   <video id="video" playsinline muted autoplay></video>
@@ -85,7 +85,8 @@
   const KEY = "df_mk_queue_v1";
   const LIMIT = 3900;                       // Телеграм принимает от сканера не больше 4096 байт за раз
   const OPTS = { formats: ["DataMatrix"], tryHarder: true, tryRotate: true, tryDownscale: true,
-                 maxNumberOfSymbols: 40, textMode: "Plain" };   // Plain — код как есть, со служебным GS
+                 maxNumberOfSymbols: 40, textMode: "Plain", returnErrors: true };
+                 // Plain — код как есть, со служебным GS; returnErrors — сообщать и о кодах, что видны, но не читаются
   const $ = id => document.getElementById(id);
   const video = $("video"), overlay = $("overlay");
 
@@ -167,24 +168,29 @@
     return rctx.getImageData(0, 0, d, d);
   }
 
-  async function read(imgData){
-    try { return (await ZXingWASM.readBarcodes(imgData, OPTS)).filter(r => r.isValid && r.text); }
-    catch(e) { return []; }
+  // ok — прочитанные коды; seen — коды, которые видны в кадре, но не читаются (блик, мелко, размыто)
+  async function readAll(imgData){
+    try {
+      const all = await ZXingWASM.readBarcodes(imgData, OPTS);
+      return { ok: all.filter(r => r.isValid && r.text), seen: all.filter(r => !r.isValid && r.position) };
+    } catch(e) { return { ok: [], seen: [] }; }
   }
+  async function read(imgData){ return (await readAll(imgData)).ok; }
 
-  function drawBoxes(results, vw, vh){
+  function drawBoxes(results, vw, vh, seen){
     const W = overlay.clientWidth, H = overlay.clientHeight;
     if (overlay.width !== W) overlay.width = W;
     if (overlay.height !== H) overlay.height = H;
     const g = overlay.getContext("2d");
     g.clearRect(0, 0, W, H);
-    if (!results || !results.length) return;
+    const list = (results || []).map(r => [r, isMark(clean(r.text)) ? "#2ee07a" : "#ff5a5a"])
+      .concat((seen || []).map(r => [r, "#ffd400"]));               // жёлтая — код виден, но не читается
+    if (!list.length) return;
     const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;   // object-fit: cover
     g.lineWidth = 4;
-    for (const r of results) {
+    for (const [r, color] of list) {
       const p = r.position; if (!p) continue;
-      const ok = isMark(clean(r.text));
-      g.strokeStyle = ok ? "#2ee07a" : "#ff5a5a";
+      g.strokeStyle = color;
       g.beginPath();
       [p.topLeft, p.topRight, p.bottomRight, p.bottomLeft].forEach((q, i) => {
         const x = ox + q.x * s, y = oy + q.y * s; i ? g.lineTo(x, y) : g.moveTo(x, y);
@@ -204,13 +210,14 @@
         if (work.width !== vw) work.width = vw;
         if (work.height !== vh) work.height = vh;
         wctx.drawImage(video, 0, 0, vw, vh);
-        let res = await read(wctx.getImageData(0, 0, vw, vh));
-        drawBoxes(res, vw, vh);
-        if (!res.length && (++frame % 3 === 0)) {        // ничего не нашли — пробуем повернуть на 45°
+        const got = await readAll(wctx.getImageData(0, 0, vw, vh));
+        let res = got.ok;
+        drawBoxes(res, vw, vh, got.seen);
+        if (!res.length && (++frame % 3 === 0)) {        // ничего не прочитали — пробуем повернуть на 45°
           res = await read(rotated45(work, vw, vh));
         }
         if (res.length) take(res.map(r => r.text));
-        hint();
+        hint(!res.length && got.seen.length > 0);
       } finally { busy = false; }
     }
     setTimeout(tick, 40);
@@ -219,9 +226,14 @@
   // ---------- подсказки ----------
   const TIPS = ["Поднесите телефон ближе к коду", "Наклоните телефон — уберите блик от плёнки",
                 "Не читается? Нажмите «📸 Снимок»", "Держите телефон ровно, без движения 1 секунду"];
-  let tipI = 0, tipAt = 0;
-  function hint(){
+  const SMART_TIP = "Код виден, но не читается — поднесите ближе или наклоните телефон от блика";
+  let tipI = 0, tipAt = 0, seenSince = 0;
+  function hint(seenNotRead){
     const t = $("tip"), now = Date.now();
+    if (seenNotRead) {                                    // код в кадре, но не читается уже ~1 секунду
+      if (!seenSince) seenSince = now;
+      if (now - seenSince > 1000) { t.textContent = SMART_TIP; t.style.display = "block"; tipAt = now; return; }
+    } else seenSince = 0;
     if (now - lastHit < 6000) { t.style.display = "none"; return; }
     if (now - tipAt > 3500) { t.textContent = TIPS[tipI++ % TIPS.length]; tipAt = now; }
     t.style.display = "block";
