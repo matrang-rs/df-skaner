@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.7</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.8</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -168,12 +168,62 @@
 
   // ================= данные от бота (в ссылке кнопки) =================
   let D = null;
+  const unb64 = d => Uint8Array.from(atob(d.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((d.length + 3) % 4)), c => c.charCodeAt(0));
+  const hex = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+
+  // ---- 🔐 шифрование: ключ живёт только в облаке Telegram (ваши устройства) и у бота, на GitHub его нет ----
+  const KEY_NAME = "mk_key";
+  async function hm(keyBytes, data){
+    const k = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await crypto.subtle.sign("HMAC", k, data));
+  }
+  const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+  const ascii = t => new TextEncoder().encode(t);
+  async function unseal(blob, key){
+    const kid = blob.slice(0, 4), nonce = blob.slice(4, 16), ct = blob.slice(16, blob.length - 16), tag = blob.slice(blob.length - 16);
+    const myKid = new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 4);
+    if (hex(kid) !== hex(myKid)) throw new Error("другой ключ");
+    const ek = await hm(key, ascii("enc")), mk = await hm(key, ascii("mac"));
+    if (hex((await hm(mk, cat(kid, nonce, ct))).slice(0, 16)) !== hex(tag)) throw new Error("данные повреждены");
+    const n = Math.ceil(ct.length / 32), blocks = await Promise.all(Array.from({ length: n }, (_, i) =>
+      hm(ek, cat(nonce, new Uint8Array([i >>> 24, (i >>> 16) & 255, (i >>> 8) & 255, i & 255])))));
+    const stream = cat(...blocks), out = new Uint8Array(ct.length);
+    for (let i = 0; i < ct.length; i++) out[i] = ct[i] ^ stream[i];
+    return out;
+  }
+  async function getKey(){
+    try { const v = (await cs.get([KEY_NAME]))[KEY_NAME]; return v && /^[0-9a-f]{64}$/.test(v) ? v : null; } catch(e) { return null; }
+  }
+  async function connectKey(){                                   // одноразовая настройка: ключ → облако → бот
+    let k = await getKey();
+    if (!k) {
+      k = hex(crypto.getRandomValues(new Uint8Array(32)));
+      if (!(await cs.set(KEY_NAME, k))) { toast("Не удалось сохранить ключ в облаке Telegram. Проверьте интернет."); return; }
+    }
+    send({ v: 3, key: k });
+  }
+  function keyCard(){
+    return `<div class="card"><b>🔐 Нужна одноразовая настройка шифрования</b>
+      <div class="note" style="text-align:left">Коды в ссылке шифруются ключом, который знают только бот и ваши устройства.
+      Нажмите кнопку — приложение закроется, бот ответит «Шифрование включено», откройте «🏷 Маркировка» снова.</div>
+      <button class="main" style="margin-top:10px" data-key="1">🔐 Подключить</button></div>`;
+  }
+  function bindKey(box){ box.querySelectorAll("[data-key]").forEach(b => b.onclick = connectKey); }
+
   async function loadPayload(){
     try {
       const d = new URLSearchParams(location.search).get("d");
       if (!d) return null;
-      const b64 = d.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((d.length + 3) % 4);
-      const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      let bin;
+      if (d.startsWith("e1.")) {
+        const k = await getKey();
+        if (!k) return { needKey: true };
+        try { bin = await unseal(unb64(d.slice(3)), Uint8Array.from(k.match(/../g), h => parseInt(h, 16))); }
+        catch(e) { return { needKey: true }; }
+      } else {
+        bin = unb64(d);
+        if (bin[0] === 123) { const o = JSON.parse(new TextDecoder().decode(bin)); return o.nokey ? { needKey: true } : null; }
+      }
       const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
       return JSON.parse(await new Response(stream).text());
     } catch(e) { return null; }
@@ -219,6 +269,7 @@
   // ================= 📦 Запас =================
   function renderStock(){
     const box = $("stockBox");
+    if (D && D.needKey) { box.innerHTML = keyCard(); bindKey(box); return; }
     if (!D || !D.st) {
       box.innerHTML = `<div class="card">Данных о запасе нет.</div><div class="row"><button class="sec" id="bStRef">🔄 Обновить</button></div>`;
       $("bStRef").onclick = () => send({ v: 3, req: "st" });
@@ -298,6 +349,7 @@
   async function issueOverview(){
     show("issOverview");
     const box = $("issOverview");
+    if (D && D.needKey) { box.innerHTML = keyCard(); bindKey(box); return; }
     P = D && D.fc || null;
     box.innerHTML = `<div class="card">Загружаю…</div>`;
     await loadCloud();
@@ -781,7 +833,7 @@
     if (await newerVersion()) return;
     D = await loadPayload();
     renderStock();
-    openTab(isPhone ? "scan" : ((D && D.fc) ? "issue" : "stock"));
+    openTab(isPhone && !(D && D.needKey) ? "scan" : ((D && D.fc) ? "issue" : "stock"));
   })();
 })();
 </script>
