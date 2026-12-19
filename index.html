@@ -60,7 +60,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.1</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -216,7 +216,11 @@
   // ================= 📦 Запас =================
   function renderStock(){
     const box = $("stockBox");
-    if (!D || !D.st) { box.innerHTML = `<div class="card">Данных о запасе нет. Откройте «🏷 Маркировка» кнопкой в боте.</div>`; return; }
+    if (!D || !D.st) {
+      box.innerHTML = `<div class="card">Данных о запасе нет.</div><div class="row"><button class="sec" id="bStRef">🔄 Обновить</button></div>`;
+      $("bStRef").onclick = () => send({ v: 3, req: "st" });
+      return;
+    }
     const st = D.st, f = st.f || [];
     const total = f.reduce((a, x) => a + x[1], 0);
     box.innerHTML =
@@ -228,7 +232,10 @@
           `<li><span>${esc(n)}</span><b class="${k < 3 ? "bad" : ""}">${k}${k < 3 ? " ⚠️" : ""}</b></li>`).join("")
           : "<li>Запас пуст — отсканируйте коды во вкладке «📷 Сканер».</li>"}</ul></div>
        ${st.q ? `<div class="msg warn">❓ Товаров без названия: ${st.q} — бот спросит при отправке кодов</div>` : ""}
-       <div class="note">Данные на ${esc(st.t || "")}. Обновляются после каждого ответа бота.</div>`;
+       <div class="note">Данные на ${esc(st.t || "")}.</div>
+       <div class="row"><button class="sec" id="bStRef">🔄 Обновить</button></div>
+       <div class="note">Бот пришлёт свежий запас, приложение закроется — откройте «🏷 Маркировка» снова.</div>`;
+    $("bStRef").onclick = () => send({ v: 3, req: "st" });
   }
 
   // ================= 🏷 Выдача =================
