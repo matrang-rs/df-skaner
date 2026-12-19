@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.8</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.9</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -610,7 +610,7 @@
   }
 
   // ---- способ 1: автоприближение камеры ----
-  // мелкий код (меньше 12% кадра) дольше 0,6 с — приблизить на 0,5× (до 3×); крупный (больше 50%) — отдалить;
+  // мелкий код (меньше 12% кадра) дольше 0,6 с — приблизить на 0,5× (до 4×); крупный (больше 50%) — отдалить;
   // кодов нет 2,5 с — вернуться к своему увеличению. Тронули ползунок сами — авто молчит 10 с.
   const AUTO_KEY = "df_mk_zoom_auto";
   const Z = { auto: (() => { try { return localStorage.getItem(AUTO_KEY) !== "0"; } catch(e) { return true; } })(), ok: false, min: 1, max: 1, base: 1, cur: 1, changedAt: 0, manualAt: 0, smallSince: 0, codeAt: 0 };
@@ -626,7 +626,7 @@
     if (!Z.ok || !Z.auto) return;
     const now = Date.now();
     if (now - Z.manualAt < 10000 || now - Z.changedAt < 700) return;   // ждём, пока кадр после зума успокоится
-    const top = Math.min(Z.max, Math.max(Z.base, 3));
+    const top = Math.min(Z.max, Math.max(Z.base, 4));
     const sizes = list.filter(r => r.position).map(r => boxSide(r.position) / Math.min(vw, vh));
     if (sizes.length) {
       Z.codeAt = now;
