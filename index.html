@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.9</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v5.1</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -87,7 +87,7 @@
     <button class="sec" id="snapBtn">📸 Снимок</button>
     <button class="sec" id="undoBtn">↩ Убрать последний</button>
   </div>
-  <div class="row"><button class="main" id="sendBtn" disabled>✅ Готово — отправить в бот</button></div>
+  <div class="row"><button class="main" id="sendBtn" disabled>✅ Готово — отправить боту</button></div>
   <div class="note">Можно наводить сразу на всю упаковку — читаются все коды в кадре.<br>Трудный код — нажмите «📸 Снимок».</div>
   <input type="file" id="photo" accept="image/*" capture="environment" style="display:none">
 </div>
@@ -384,9 +384,9 @@
           ${zero.length ? `<div class="bad" style="margin-top:6px">❌ Нет кодов: ${zero.map(esc).join(", ")}</div>` : ""}
           ${low.length ? `<div class="warn" style="margin-top:6px">⚠️ Нет запасного кода: ${low.map(esc).join(", ")}</div>` : ""}
           ${!zero.length && !low.length ? `<div class="ok" style="margin-top:6px">✅ Коды есть на все товары</div>` : ""}</div>`;
-    if (pg.sent) h += `<div class="card ok">📤 Итог отправлен в бот. Ждём подтверждения.</div>
+    if (pg.sent) h += `<div class="card ok">📤 Итог отправлен боту. Ждём подтверждения.</div>
                        <button class="sec" style="width:100%;margin-top:10px" id="bResend">📤 Отправить итог ещё раз</button>`;
-    else if (pg.i >= n) h += `<button class="main" style="margin-top:10px" id="bSend">📤 Отправить итог в бот</button>`;
+    else if (pg.i >= n) h += `<button class="main" style="margin-top:10px" id="bSend">📤 Отправить итог боту</button>`;
     else h += `<button class="main" style="margin-top:10px" id="bGo">▶ ${pg.i || pg.sh.length ? `Продолжить (строка ${pg.i + 1} из ${n})` : "Выдать маркировку"}</button>`;
     h += `<div class="note">${cloudOK ? "Прогресс хранится в облаке Telegram — можно продолжить на другом устройстве." : "⚠️ Облако Telegram недоступно — прогресс только на этом устройстве."}</div>`;
     box.innerHTML = h;
@@ -517,12 +517,28 @@
   }
   function say(t, cls){ const m = $("msg"); if (m) { m.textContent = t; m.className = "msg " + (cls || ""); } }
 
+  // ---- названия товаров по номеру (GTIN) из нашей базы: приходят от бота, запоминаются на устройстве ----
+  const NAMES_KEY = "df_mk_names_v1";
+  let NM = {}, FX = new Set();
+  try { const o = JSON.parse(localStorage.getItem(NAMES_KEY) || "{}"); NM = o.nm || {}; FX = new Set(o.fx || []); } catch(e) {}
+  function learnNames(d){
+    if (!d || !d.nm) return;
+    NM = Object.fromEntries(d.nm); FX = new Set(d.fx || []);
+    try { localStorage.setItem(NAMES_KEY, JSON.stringify({ nm: NM, fx: [...FX] })); } catch(e) {}
+  }
+  function whatIs(codes){
+    const cnt = {};
+    for (const c of codes) { const n = NM[c.slice(2, 16)] || "❓ нет товара в базе"; cnt[n] = (cnt[n] || 0) + 1; }
+    return Object.entries(cnt).map(([n, k]) => k > 1 ? n + " ×" + k : n).join(", ");
+  }
+
   function take(texts){
     const now = Date.now();
-    let added = 0, dup = 0, bad = 0;
+    let added = 0, dup = 0, bad = 0, foreign = 0;
     for (const raw of texts) {
       const c = clean(raw);
       if (!isMark(c)) { bad++; continue; }
+      if (FX.has(c.slice(2, 16))) { if (!lastSeen.get(c) || now - lastSeen.get(c) > 4000) foreign++; lastSeen.set(c, now); continue; }
       const prev = lastSeen.get(c); lastSeen.set(c, now);
       if (seen.has(c)) { if (!prev || now - prev > 4000) dup++; continue; }
       seen.add(c); queue.push(c); added++;
@@ -530,11 +546,13 @@
     if (added) { saveQ(); lastHit = now; }
     dups += dup; showQ();
     if (added) {
-      const noGs = queue.slice(-added).filter(c => !c.includes(GS)).length;
-      say("✓ +" + added + (added > 1 ? " кода" : " код") + " · всего " + queue.length +
+      const fresh = queue.slice(-added);
+      const noGs = fresh.filter(c => !c.includes(GS)).length;
+      say("✓ +" + added + " · " + whatIs(fresh) + " · всего " + queue.length +
           (noGs ? " (без служебного символа: " + noGs + "!)" : ""), noGs ? "bad" : "ok");
       beep(true);
-    } else if (dup) { say("Повтор — этот код уже есть", "bad"); beep(false); }
+    } else if (foreign) { say("🚫 Не наш товар — не добавлен", "bad"); beep(false); }
+    else if (dup) { say("Повтор — этот код уже есть", "bad"); beep(false); }
     else if (bad) { say("Это не код маркировки", "bad"); }
     return { added, dup, bad };
   }
@@ -658,14 +676,27 @@
         if (!res.length && got.seen.length) res = await readCrops(got.seen.slice(0, 3));
         if (res.length) { drawBoxes(res, vw, vh); boxAt = Date.now(); }       // рамка — только в момент прочтения
         else if (boxAt && Date.now() - boxAt > 450) { drawBoxes([], vw, vh); boxAt = 0; }
-        if (!res.length && !got.seen.length && (++frame % 3 === 0)) res = await read(rotated45(work, vw, vh));
+        const fast = Date.now() - activeAt < 2000;                     // код был в кадре недавно — быстрый режим
+        if (!res.length && !got.seen.length && fast && (++frame % 4 === 0)) res = await read(rotated45(work, vw, vh));
+        if (res.length || got.seen.length) activeAt = Date.now();
         // способ 1: камера сама приближает мелкие коды (по размеру кода в кадре)
         autoZoom(res.length ? res : got.seen, vw, vh);
         if (res.length) take(res.map(r => r.text));
         hint(!res.length && got.seen.length > 0);
       } finally { busy = false; }
     }
-    setTimeout(tick, 40);
+    if (running && Date.now() - activeAt > PAUSE_MS) { pauseCam(); return; }
+    // нагрев: кодов нет — 3–4 кадра в секунду, код в кадре — без пауз
+    setTimeout(tick, Date.now() - activeAt < 2000 ? 40 : 280);
+  }
+  const PAUSE_MS = 20000;                                          // 20 с без кодов — камера на паузу
+  let activeAt = Date.now();
+  function pauseCam(){
+    stopCam();
+    $("startText").textContent = "⏸ Камера на паузе — 20 секунд не было кодов";
+    $("startBtn").textContent = "📷 Продолжить";
+    $("startBtn").style.display = "inline-block";
+    say("", "");
   }
 
   // iPhone Pro не фокусируется ближе ~20 см: не «ближе», а «20–25 см + 🔍»
@@ -709,8 +740,8 @@
     track = stream.getVideoTracks()[0];
     track.onended = camWake;
     $("start").style.display = "none"; $("startBtn").style.display = "none";
-    running = true; lastHit = Date.now(); lastFrameAt = Date.now();
-    say("Камера включена — наводите на коды", "");
+    running = true; lastHit = Date.now(); lastFrameAt = Date.now(); activeAt = Date.now();
+    say("", "");
     setupZoom();
     tick();
   }
@@ -797,19 +828,19 @@
     };
     $("sendBtn").onclick = () => {
       if (!queue.length) return;
-      const part = [];
-      for (const c of queue) {
-        const next = JSON.stringify({ v: 1, c: part.concat([c]), left: 0 });
-        if (new TextEncoder().encode(next).length > LIMIT - 20) break;
-        part.push(c);
-      }
-      const left = queue.length - part.length;
-      queue = queue.slice(part.length); saveQ();
+      // плотная упаковка: коды сгруппированы по номеру товара, служебный символ GS заменён на «~»
+      // (так в одну отправку помещается ~160 кодов вместо ~90; Telegram пропускает не больше 4096 байт за раз)
+      const pack = n => { const g = {}; for (const c of queue.slice(0, n)) (g[c.slice(2, 16)] = g[c.slice(2, 16)] || []).push(c.slice(16).split(GS).join("~")); return g; };
+      const size = n => new TextEncoder().encode(JSON.stringify({ v: 2, g: pack(n), left: 99999 })).length;
+      let n = queue.length;
+      if (size(n) > LIMIT) { let lo = 1, hi = n; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (size(m) <= LIMIT) lo = m; else hi = m - 1; } n = lo; }
+      const g = pack(n), left = queue.length - n;
+      queue = queue.slice(n); saveQ();
       stopCam();
-      send({ v: 1, c: part, left });
+      send({ v: 2, g, left });
     };
     showQ();
-    if (queue.length) say("Ещё не отправлено в бот: " + queue.length + ". Нажмите «Готово».", "bad");
+    if (queue.length) say("Ещё не отправлено боту: " + queue.length + ". Нажмите «Готово».", "bad");
   }
 
   // ================= автообновление: на сайте версия новее — перезагрузиться =================
@@ -832,6 +863,7 @@
   (async () => {
     if (await newerVersion()) return;
     D = await loadPayload();
+    learnNames(D);
     renderStock();
     openTab(isPhone && !(D && D.needKey) ? "scan" : ((D && D.fc) ? "issue" : "stock"));
   })();
