@@ -62,7 +62,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.6</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.7</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -760,8 +760,25 @@
     if (queue.length) say("Ещё не отправлено в бот: " + queue.length + ". Нажмите «Готово».", "bad");
   }
 
+  // ================= автообновление: на сайте версия новее — перезагрузиться =================
+  async function newerVersion(){
+    try {
+      const mine = document.querySelector(".ver").textContent.trim();
+      const ctl = new AbortController(); setTimeout(() => ctl.abort(), 2500);
+      const html = await (await fetch(location.pathname + "?vcheck=" + Date.now(), { cache: "no-store", signal: ctl.signal })).text();
+      const m = html.match(/<span class="ver">([^<]+)<\/span>/);
+      if (!m || m[1].trim() === mine) return false;
+      const u = new URL(location.href);
+      if (u.searchParams.get("_r")) return false;                 // уже перезагружались — не зацикливаться
+      u.searchParams.set("_r", String(Date.now()));                 // ?d=… и параметры Telegram (#…) сохраняются
+      location.replace(u.toString());
+      return true;
+    } catch(e) { return false; }
+  }
+
   // ================= старт =================
   (async () => {
+    if (await newerVersion()) return;
     D = await loadPayload();
     renderStock();
     openTab(isPhone ? "scan" : ((D && D.fc) ? "issue" : "stock"));
