@@ -60,7 +60,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.3</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.4</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -522,7 +522,71 @@
     }
   }
 
-  let running = false, stream = null, track = null, frame = 0, busy = false, boxAt = 0;
+  let running = false, stream = null, track = null, frame = 0, busy = false, boxAt = 0, lastFrameAt = 0;
+
+  // ---- способ 2: увеличенная вырезка вокруг видимого, но не прочитанного кода ----
+  const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
+  const pts = p => [p.topLeft, p.topRight, p.bottomRight, p.bottomLeft];
+  function boxSide(p){ const xs = pts(p).map(q => q.x), ys = pts(p).map(q => q.y);
+    return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); }
+  async function readCrops(seenR){
+    const out = [];
+    for (const r of seenR) {
+      const p = r.position; if (!p) continue;
+      const xs = pts(p).map(q => q.x), ys = pts(p).map(q => q.y);
+      const side = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 8);
+      const pad = side * 0.6;
+      const x0 = Math.max(0, Math.min(...xs) - pad), y0 = Math.max(0, Math.min(...ys) - pad);
+      const x1 = Math.min(work.width, Math.max(...xs) + pad), y1 = Math.min(work.height, Math.max(...ys) + pad);
+      const cw = x1 - x0, ch = y1 - y0;
+      if (cw < 10 || ch < 10) continue;
+      const k = Math.min(4, Math.max(1.5, 420 / Math.max(cw, ch)));
+      crop.width = Math.round(cw * k); crop.height = Math.round(ch * k);
+      cctx.imageSmoothingEnabled = true; cctx.imageSmoothingQuality = "high";
+      cctx.drawImage(work, x0, y0, cw, ch, 0, 0, crop.width, crop.height);
+      for (const q of await read(cctx.getImageData(0, 0, crop.width, crop.height))) {
+        const m = v => ({ x: v.x / k + x0, y: v.y / k + y0 });
+        const qp = q.position;
+        out.push({ text: q.text, isValid: true,
+                   position: qp ? { topLeft: m(qp.topLeft), topRight: m(qp.topRight), bottomRight: m(qp.bottomRight), bottomLeft: m(qp.bottomLeft) } : null });
+      }
+    }
+    return out;
+  }
+
+  // ---- способ 1: автоприближение камеры ----
+  // мелкий код (меньше 12% кадра) дольше 0,6 с — приблизить на 0,5× (до 3×); крупный (больше 50%) — отдалить;
+  // кодов нет 2,5 с — вернуться к своему увеличению. Тронули ползунок сами — авто молчит 10 с.
+  const Z = { ok: false, min: 1, max: 1, base: 1, cur: 1, changedAt: 0, manualAt: 0, smallSince: 0, codeAt: 0 };
+  function setZoom(v, auto){
+    v = Math.round(Math.max(Z.min, Math.min(Z.max, v)) * 10) / 10;
+    if (Math.abs(v - Z.cur) < 0.05) return;
+    Z.cur = v; Z.changedAt = Date.now();
+    $("zoom").value = v;
+    $("zoomVal").textContent = v.toFixed(1) + "×" + (auto ? " авто" : "");
+    track && track.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
+  }
+  function autoZoom(list, vw, vh){
+    if (!Z.ok) return;
+    const now = Date.now();
+    if (now - Z.manualAt < 10000 || now - Z.changedAt < 700) return;   // ждём, пока кадр после зума успокоится
+    const top = Math.min(Z.max, Math.max(Z.base, 3));
+    const sizes = list.filter(r => r.position).map(r => boxSide(r.position) / Math.min(vw, vh));
+    if (sizes.length) {
+      Z.codeAt = now;
+      const sz = Math.max(...sizes);
+      if (sz < 0.12) {
+        if (!Z.smallSince) Z.smallSince = now;
+        if (now - Z.smallSince > 600 && Z.cur < top) { setZoom(Math.min(top, Z.cur + 0.5), true); Z.smallSince = 0; }
+      } else {
+        Z.smallSince = 0;
+        if (sz > 0.5 && Z.cur > Z.base) setZoom(Math.max(Z.base, Z.cur - 0.5), true);
+      }
+    } else {
+      Z.smallSince = 0;
+      if (Z.codeAt && now - Z.codeAt > 2500 && Z.cur > Z.base) { setZoom(Z.base, false); Z.codeAt = 0; }
+    }
+  }
   async function tick(){
     if (!running) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
@@ -532,11 +596,16 @@
         if (work.width !== vw) work.width = vw;
         if (work.height !== vh) work.height = vh;
         wctx.drawImage(video, 0, 0, vw, vh);
+        lastFrameAt = Date.now();
         const got = await readAll(wctx.getImageData(0, 0, vw, vh));
         let res = got.ok;
+        // способ 2: код виден, но не прочитан — вырезать его кусок, увеличить и прочитать ещё раз
+        if (!res.length && got.seen.length) res = await readCrops(got.seen.slice(0, 3));
         if (res.length) { drawBoxes(res, vw, vh); boxAt = Date.now(); }       // рамка — только в момент прочтения
         else if (boxAt && Date.now() - boxAt > 450) { drawBoxes([], vw, vh); boxAt = 0; }
-        if (!res.length && (++frame % 3 === 0)) res = await read(rotated45(work, vw, vh));
+        if (!res.length && !got.seen.length && (++frame % 3 === 0)) res = await read(rotated45(work, vw, vh));
+        // способ 1: камера сама приближает мелкие коды (по размеру кода в кадре)
+        autoZoom(res.length ? res : got.seen, vw, vh);
         if (res.length) take(res.map(r => r.text));
         hint(!res.length && got.seen.length > 0);
       } finally { busy = false; }
@@ -561,8 +630,13 @@
     t.style.display = "block";
   }
 
+  let starting = false;
   async function startCam(){
-    if (running || !isPhone) return;
+    if (running || starting || !isPhone) return;
+    starting = true;
+    try { await startCam2(); } finally { starting = false; }
+  }
+  async function startCam2(){
     if (!window.ZXingWASM) { $("startText").textContent = "Не загрузилась программа чтения кодов. Проверьте интернет и откройте снова."; return; }
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch(e) {}
     try {
@@ -578,12 +652,23 @@
     video.srcObject = stream;
     try { await video.play(); } catch(e) {}
     track = stream.getVideoTracks()[0];
+    track.onended = camWake;
     $("start").style.display = "none";
-    running = true; lastHit = Date.now();
+    running = true; lastHit = Date.now(); lastFrameAt = Date.now();
     say("Камера включена — наводите на коды", "");
     setupZoom();
     tick();
   }
+  // телефон заблокировали / свернули Telegram — iPhone останавливает камеру; вернулись — включаем заново
+  function camWake(){ if (curTab === "scan" && !document.hidden) { stopCam(); setTimeout(startCam, 250); } }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopCam(); else camWake(); });
+  window.addEventListener("pageshow", camWake);
+  try { tg && tg.onEvent && (tg.onEvent("activated", camWake), tg.onEvent("deactivated", stopCam)); } catch(e) {}
+  setInterval(() => {                                              // сторож: камера включена, но кадры не идут
+    if (!running || document.hidden) return;
+    const dead = !track || track.readyState === "ended" || track.muted || video.paused || Date.now() - lastFrameAt > 3000;
+    if (dead) camWake();
+  }, 1500);
   function stopCam(){
     running = false;
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
@@ -595,10 +680,17 @@
       const cap = track.getCapabilities ? track.getCapabilities() : {};
       if (!cap.zoom || !(cap.zoom.max > cap.zoom.min)) return;
       const z = $("zoom");
-      z.min = cap.zoom.min; z.max = Math.min(cap.zoom.max, 6); z.step = cap.zoom.step || 0.1;
-      z.value = (track.getSettings().zoom) || cap.zoom.min;
+      Z.min = cap.zoom.min; Z.max = Math.min(cap.zoom.max, 6);
+      z.min = Z.min; z.max = Z.max; z.step = cap.zoom.step || 0.1;
+      Z.cur = (track.getSettings().zoom) || Z.min;
+      if (!Z.ok) Z.base = Z.cur;                                   // своё увеличение запоминаем один раз
+      Z.ok = true; Z.codeAt = 0; Z.smallSince = 0;
+      z.value = Z.cur;
+      if (Math.abs(Z.base - Z.cur) > 0.05) setZoom(Z.base, false);
       $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
-      z.oninput = () => { $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
+      z.oninput = () => {                                          // ползунок вручную: это и есть «своё» увеличение
+        Z.manualAt = Date.now(); Z.base = +z.value; Z.cur = +z.value;
+        $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
         track.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {}); };
       $("zoomBox").style.display = "flex";
     } catch(e) {}
