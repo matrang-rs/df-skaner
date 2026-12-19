@@ -34,7 +34,9 @@
        padding:7px 10px;text-align:center;display:none}
   .start{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#fff;text-align:center;padding:20px}
   .zoom{display:none;align-items:center;gap:10px;margin-top:8px;font-size:14px;color:var(--hint)}
-  .zoom input{flex:1}
+  .zoom input[type=range]{flex:1}
+  .auto{display:flex;align-items:center;gap:5px;color:var(--text);white-space:nowrap}
+  .auto input{width:20px;height:20px;accent-color:var(--btn)}
   .row{display:flex;gap:10px;margin-top:10px}
   .stat{flex:1;background:var(--card);border-radius:14px;padding:8px 12px}
   .stat b{display:block;font-size:26px;font-weight:700}
@@ -60,7 +62,7 @@
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.4</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4.6</span></div>
 <div class="tabs" id="tabs"></div>
 
 <!-- ===== 📷 Сканер (только телефон) ===== -->
@@ -74,7 +76,8 @@
       <button class="main" style="width:auto;padding:13px 26px;display:none" id="startBtn">📷 Включить камеру</button>
     </div>
   </div>
-  <div class="zoom" id="zoomBox">🔍 <input type="range" id="zoom" min="1" max="4" step="0.1" value="1"> <span id="zoomVal">1×</span></div>
+  <div class="zoom" id="zoomBox">🔍 <input type="range" id="zoom" min="1" max="4" step="0.1" value="1"> <span id="zoomVal">1×</span>
+    <label class="auto"><input type="checkbox" id="zoomAuto" checked> Авто</label></div>
   <div class="row">
     <div class="stat"><b id="cnt">0</b><span>отсканировано</span></div>
     <div class="stat"><b id="dup">0</b><span>повторы (пропущены)</span></div>
@@ -557,7 +560,8 @@
   // ---- способ 1: автоприближение камеры ----
   // мелкий код (меньше 12% кадра) дольше 0,6 с — приблизить на 0,5× (до 3×); крупный (больше 50%) — отдалить;
   // кодов нет 2,5 с — вернуться к своему увеличению. Тронули ползунок сами — авто молчит 10 с.
-  const Z = { ok: false, min: 1, max: 1, base: 1, cur: 1, changedAt: 0, manualAt: 0, smallSince: 0, codeAt: 0 };
+  const AUTO_KEY = "df_mk_zoom_auto";
+  const Z = { auto: (() => { try { return localStorage.getItem(AUTO_KEY) !== "0"; } catch(e) { return true; } })(), ok: false, min: 1, max: 1, base: 1, cur: 1, changedAt: 0, manualAt: 0, smallSince: 0, codeAt: 0 };
   function setZoom(v, auto){
     v = Math.round(Math.max(Z.min, Math.min(Z.max, v)) * 10) / 10;
     if (Math.abs(v - Z.cur) < 0.05) return;
@@ -567,7 +571,7 @@
     track && track.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
   }
   function autoZoom(list, vw, vh){
-    if (!Z.ok) return;
+    if (!Z.ok || !Z.auto) return;
     const now = Date.now();
     if (now - Z.manualAt < 10000 || now - Z.changedAt < 700) return;   // ждём, пока кадр после зума успокоится
     const top = Math.min(Z.max, Math.max(Z.base, 3));
@@ -596,7 +600,6 @@
         if (work.width !== vw) work.width = vw;
         if (work.height !== vh) work.height = vh;
         wctx.drawImage(video, 0, 0, vw, vh);
-        lastFrameAt = Date.now();
         const got = await readAll(wctx.getImageData(0, 0, vw, vh));
         let res = got.ok;
         // способ 2: код виден, но не прочитан — вырезать его кусок, увеличить и прочитать ещё раз
@@ -653,22 +656,31 @@
     try { await video.play(); } catch(e) {}
     track = stream.getVideoTracks()[0];
     track.onended = camWake;
-    $("start").style.display = "none";
+    $("start").style.display = "none"; $("startBtn").style.display = "none";
     running = true; lastHit = Date.now(); lastFrameAt = Date.now();
     say("Камера включена — наводите на коды", "");
     setupZoom();
     tick();
   }
   // телефон заблокировали / свернули Telegram — iPhone останавливает камеру; вернулись — включаем заново
-  function camWake(){ if (curTab === "scan" && !document.hidden) { stopCam(); setTimeout(startCam, 250); } }
+  let wakeAt = 0, lastVT = -1;
+  function camWake(){
+    if (curTab !== "scan" || document.hidden || starting) return;
+    const now = Date.now(); if (now - wakeAt < 800) return;     // не дёргать камеру несколько раз подряд
+    wakeAt = now;
+    stopCam(); startCam();
+  }
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopCam(); else camWake(); });
   window.addEventListener("pageshow", camWake);
+  window.addEventListener("focus", () => { if (!running) camWake(); });
   try { tg && tg.onEvent && (tg.onEvent("activated", camWake), tg.onEvent("deactivated", stopCam)); } catch(e) {}
   setInterval(() => {                                              // сторож: камера включена, но кадры не идут
-    if (!running || document.hidden) return;
-    const dead = !track || track.readyState === "ended" || track.muted || video.paused || Date.now() - lastFrameAt > 3000;
+    if (document.hidden || curTab !== "scan") return;
+    if (!running) { if (!starting && $("startBtn").style.display !== "inline-block") camWake(); return; }
+    if (video.currentTime !== lastVT) { lastVT = video.currentTime; lastFrameAt = Date.now(); }  // видео идёт
+    const dead = !track || track.readyState === "ended" || track.muted || video.paused || Date.now() - lastFrameAt > 1500;
     if (dead) camWake();
-  }, 1500);
+  }, 500);
   function stopCam(){
     running = false;
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
@@ -692,6 +704,14 @@
         Z.manualAt = Date.now(); Z.base = +z.value; Z.cur = +z.value;
         $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
         track.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {}); };
+      const a = $("zoomAuto");
+      a.checked = Z.auto;
+      a.onchange = () => {                                         // галочка «Авто»: выключили — вернуть своё увеличение
+        Z.auto = a.checked;
+        try { localStorage.setItem(AUTO_KEY, Z.auto ? "1" : "0"); } catch(e) {}
+        if (!Z.auto) setZoom(Z.base, false);
+        $("zoomVal").textContent = Z.cur.toFixed(1) + "×";
+      };
       $("zoomBox").style.display = "flex";
     } catch(e) {}
   }
