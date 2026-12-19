@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>DF · Маркировка</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<!-- zxing-wasm: ZXing-C++ (самая сильная бесплатная программа чтения DataMatrix), работает на самом iPhone -->
-<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/iife/reader/index.js"></script>
+<!-- zxing-wasm: ZXing-C++ — чтение и рисование DataMatrix прямо на устройстве -->
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/iife/full/index.js"></script>
 <style>
   :root{
     --bg: var(--tg-theme-bg-color, #ffffff);
@@ -15,15 +15,19 @@
     --card: var(--tg-theme-secondary-bg-color, #f2f2f6);
     --btn: var(--tg-theme-button-color, #2481cc);
     --btn-text: var(--tg-theme-button-text-color, #ffffff);
-    --ok: #2e9e5b; --bad: #d64545;
+    --ok: #2e9e5b; --bad: #d64545; --warn: #c98a00;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);
-       padding:10px 12px calc(14px + env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none}
+       padding:10px 12px calc(14px + env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none;max-width:720px;margin:0 auto}
   .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
   h1{font-size:17px;font-weight:600}
   .ver{font-size:11px;color:var(--hint)}
-  .cam{position:relative;width:100%;aspect-ratio:3/4;max-height:58vh;border-radius:16px;overflow:hidden;background:#000}
+  .tabs{display:flex;gap:6px;margin-bottom:10px}
+  .tabs button{flex:1;background:var(--card);color:var(--text);padding:10px 6px;font-size:15px}
+  .tabs button.on{background:var(--btn);color:var(--btn-text);font-weight:600}
+  .tab{display:none} .tab.on{display:block}
+  .cam{position:relative;width:100%;aspect-ratio:3/4;max-height:56vh;border-radius:16px;overflow:hidden;background:#000}
   video{width:100%;height:100%;object-fit:cover;display:block}
   #overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   .tip{position:absolute;left:8px;right:8px;bottom:8px;background:rgba(0,0,0,.55);color:#fff;font-size:14px;border-radius:10px;
@@ -33,81 +37,105 @@
   .zoom input{flex:1}
   .row{display:flex;gap:10px;margin-top:10px}
   .stat{flex:1;background:var(--card);border-radius:14px;padding:8px 12px}
-  .stat b{display:block;font-size:28px;font-weight:700}
+  .stat b{display:block;font-size:26px;font-weight:700}
   .stat span{color:var(--hint);font-size:13px}
   .msg{margin-top:8px;min-height:22px;font-size:15px;text-align:center}
-  .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
   button{font:inherit;border:0;border-radius:12px;padding:13px 14px;cursor:pointer}
   .main{background:var(--btn);color:var(--btn-text);font-weight:600;width:100%}
   .sec{background:var(--card);color:var(--text);flex:1}
-  .main:disabled{opacity:.45}
+  .good{background:var(--ok);color:#fff;font-weight:600;flex:2}
+  .no{background:var(--bad);color:#fff;flex:1}
+  button:disabled{opacity:.45}
   .note{color:var(--hint);font-size:12px;margin-top:8px;text-align:center}
+  .card{background:var(--card);border-radius:14px;padding:12px;margin-top:10px}
+  .list{list-style:none} .list li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.15)}
+  .list li:last-child{border-bottom:0}
+  .big{font-size:20px;font-weight:700}
+  .price{font-size:24px;font-weight:800;margin-top:4px}
+  .dmwrap{background:#fff;border-radius:16px;padding:10px;margin-top:10px;display:flex;justify-content:center}
+  #dm{width:min(78vw,380px);height:min(78vw,380px);image-rendering:pixelated}
+  .prog{height:6px;background:rgba(128,128,128,.2);border-radius:3px;margin-top:8px;overflow:hidden}
+  .prog i{display:block;height:100%;background:var(--ok)}
 </style>
 </head>
 <body>
-<div class="top"><h1>🏷 Сканер маркировки</h1><span class="ver">v3</span></div>
+<div class="top"><h1>🏷 Маркировка</h1><span class="ver">v4</span></div>
+<div class="tabs" id="tabs"></div>
 
-<div class="cam" id="cam">
-  <video id="video" playsinline muted autoplay></video>
-  <canvas id="overlay"></canvas>
-  <div class="tip" id="tip"></div>
-  <div class="start" id="start">
-    <div style="font-size:15px" id="startText">Включаю камеру…</div>
-    <button class="main" style="width:auto;padding:13px 26px;display:none" id="startBtn">📷 Включить камеру</button>
+<!-- ===== 📷 Сканер (только телефон) ===== -->
+<div class="tab" id="tab-scan">
+  <div class="cam" id="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div class="tip" id="tip"></div>
+    <div class="start" id="start">
+      <div style="font-size:15px" id="startText">Включаю камеру…</div>
+      <button class="main" style="width:auto;padding:13px 26px;display:none" id="startBtn">📷 Включить камеру</button>
+    </div>
+  </div>
+  <div class="zoom" id="zoomBox">🔍 <input type="range" id="zoom" min="1" max="4" step="0.1" value="1"> <span id="zoomVal">1×</span></div>
+  <div class="row">
+    <div class="stat"><b id="cnt">0</b><span>отсканировано</span></div>
+    <div class="stat"><b id="dup">0</b><span>повторы (пропущены)</span></div>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="row">
+    <button class="sec" id="snapBtn">📸 Снимок</button>
+    <button class="sec" id="undoBtn">↩ Убрать последний</button>
+  </div>
+  <div class="row"><button class="main" id="sendBtn" disabled>✅ Готово — отправить в бот</button></div>
+  <div class="note">Можно наводить сразу на всю упаковку — читаются все коды в кадре.<br>Трудный код — нажмите «📸 Снимок».</div>
+  <input type="file" id="photo" accept="image/*" capture="environment" style="display:none">
+</div>
+
+<!-- ===== 📦 Запас ===== -->
+<div class="tab" id="tab-stock"><div id="stockBox"></div></div>
+
+<!-- ===== 🏷 Выдача ===== -->
+<div class="tab" id="tab-issue">
+  <div id="issOverview"></div>
+  <div id="issLine" style="display:none">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;color:var(--hint);font-size:14px"><span id="lnNo"></span><span id="lnDay"></span></div>
+      <div class="prog"><i id="lnProg"></i></div>
+      <div class="big" id="lnName" style="margin-top:8px"></div>
+      <div class="price" id="lnPrice"></div>
+    </div>
+    <div class="dmwrap"><canvas id="dm" width="380" height="380"></canvas></div>
+    <div class="msg" id="lnMsg">1) Отсканируйте код кассой  2) Поставьте цену  3) Нажмите ✅</div>
+    <div class="row"><button class="good" id="bOk">✅ Касса приняла — далее</button></div>
+    <div class="row">
+      <button class="no" id="bNo">❌ Не приняла</button>
+      <button class="sec" id="bNet">📶 Нет связи</button>
+    </div>
+    <div class="row"><button class="sec" id="bPause">⏸ Пауза</button></div>
+  </div>
+  <div id="issNoCode" style="display:none">
+    <div class="card"><div class="big" id="ncName"></div><div class="price" id="ncPrice"></div>
+      <div class="bad" style="margin-top:8px">❌ Нет свободных кодов на этот товар. Досканируйте и запросите прогноз заново, или пропустите строку.</div></div>
+    <div class="row"><button class="sec" id="bSkip">⏭ Пропустить строку</button><button class="sec" id="bPause2">⏸ Пауза</button></div>
   </div>
 </div>
-<div class="zoom" id="zoomBox">🔍 <input type="range" id="zoom" min="1" max="4" step="0.1" value="1"> <span id="zoomVal">1×</span></div>
-
-<div class="row">
-  <div class="stat"><b id="cnt">0</b><span>отсканировано</span></div>
-  <div class="stat"><b id="dup">0</b><span>повторы (пропущены)</span></div>
-</div>
-<div class="msg" id="msg"></div>
-
-<div class="row">
-  <button class="sec" id="snapBtn">📸 Снимок</button>
-  <button class="sec" id="undoBtn">↩ Убрать последний</button>
-</div>
-<div class="row">
-  <button class="main" id="sendBtn" disabled>✅ Готово — отправить в бот</button>
-</div>
-<div class="note">Можно наводить сразу на всю упаковку — читаются все коды в кадре.<br>Трудный код — нажмите «📸 Снимок».</div>
-<input type="file" id="photo" accept="image/*" capture="environment" style="display:none">
 
 <script>
 (function(){
   const tg = window.Telegram && Telegram.WebApp;
   if (tg) {
     tg.ready(); tg.expand();
-    try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch(e) {}   // свайп вниз не закроет сканер
+    try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch(e) {}
   }
-  const GS = "\u001d";
-  const KEY = "df_mk_queue_v1";
-  const LIMIT = 3900;                       // Телеграм принимает от сканера не больше 4096 байт за раз
-  const OPTS = { formats: ["DataMatrix"], tryHarder: true, tryRotate: true, tryDownscale: true,
-                 maxNumberOfSymbols: 40, textMode: "Plain", returnErrors: true };
-                 // Plain — код как есть, со служебным GS; returnErrors — сообщать и о кодах, что видны, но не читаются
   const $ = id => document.getElementById(id);
-  const video = $("video"), overlay = $("overlay");
+  const GS = "\u001d";
+  const plat = (tg && tg.platform) || "";
+  const isPhone = ["ios", "android", "android_x"].includes(plat) ||
+                  (!["tdesktop", "macos", "weba", "webk", "unigram"].includes(plat) && /iPhone|iPad|Android/i.test(navigator.userAgent));
+  const fmt = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 
   if (window.ZXingWASM && ZXingWASM.prepareZXingModule) {
-    try { ZXingWASM.prepareZXingModule({ fireImmediately: true }); } catch(e) {}   // загрузить заранее
+    try { ZXingWASM.prepareZXingModule({ fireImmediately: true }); } catch(e) {}
   }
-
-  // ---------- очередь кодов (ещё не отправленных в бот) ----------
-  let queue = [];
-  try { queue = JSON.parse(localStorage.getItem(KEY) || "[]") || []; } catch(e) { queue = []; }
-  const seen = new Set(queue);
-  const lastSeen = new Map();               // код → когда последний раз был в кадре (чтобы не считать повтором)
-  let dups = 0, lastHit = Date.now();
-
-  function save(){ try { localStorage.setItem(KEY, JSON.stringify(queue)); } catch(e) {} }
-  function show(){
-    $("cnt").textContent = queue.length;
-    $("dup").textContent = dups;
-    $("sendBtn").disabled = queue.length === 0;
-  }
-  function say(t, cls){ const m = $("msg"); m.textContent = t; m.className = "msg " + (cls || ""); }
 
   let actx = null;
   function beep(ok){
@@ -119,6 +147,12 @@
     } catch(e) {}
     try { tg && tg.HapticFeedback.notificationOccurred(ok ? "success" : "warning"); } catch(e) {}
   }
+  function toast(t){ try { tg ? tg.showAlert(t) : alert(t); } catch(e) { alert(t); } }
+  function send(obj){
+    const s = JSON.stringify(obj);
+    if (tg && tg.sendData) { tg.sendData(s); return true; }
+    toast("Откройте через кнопку «🏷 Маркировка» в боте"); return false;
+  }
 
   // Код храним ТОЧНО как прочитан; убираем только «обёртку» сканера.
   function clean(t){
@@ -129,7 +163,298 @@
   }
   const isMark = c => /^01\d{14}21/.test(c) && c.length >= 25;
 
-  // Принять пачку прочитанных текстов. Возвращает {added, dup, bad}.
+  // ================= данные от бота (в ссылке кнопки) =================
+  let D = null;
+  async function loadPayload(){
+    try {
+      const d = new URLSearchParams(location.search).get("d");
+      if (!d) return null;
+      const b64 = d.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((d.length + 3) % 4);
+      const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      return JSON.parse(await new Response(stream).text());
+    } catch(e) { return null; }
+  }
+
+  // ================= облако Telegram (общее для телефона и ноутбука) =================
+  const cloudOK = !!(tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9"));
+  const LP = "dfmk_";
+  const cs = {
+    keys: () => new Promise(res => cloudOK ? tg.CloudStorage.getKeys((e, k) => res(e ? [] : (k || [])))
+                                          : res(Object.keys(localStorage).filter(k => k.startsWith(LP)).map(k => k.slice(LP.length)))),
+    get: keys => new Promise(res => {
+      if (!keys.length) return res({});
+      if (cloudOK) tg.CloudStorage.getItems(keys, (e, v) => res(e ? {} : (v || {})));
+      else { const o = {}; keys.forEach(k => o[k] = localStorage.getItem(LP + k) || ""); res(o); }
+    }),
+    set: (k, v) => new Promise(res => {
+      if (cloudOK) tg.CloudStorage.setItem(k, v, (e, ok) => res(!e && ok !== false));
+      else { try { localStorage.setItem(LP + k, v); res(true); } catch(e) { res(false); } }
+    }),
+    del: keys => new Promise(res => {
+      if (!keys.length) return res(true);
+      if (cloudOK) tg.CloudStorage.removeItems(keys, () => res(true));
+      else { keys.forEach(k => localStorage.removeItem(LP + k)); res(true); }
+    })
+  };
+  const safeId = s => String(s).replace(/[^A-Za-z0-9_-]/g, "_");
+
+  // ================= вкладки =================
+  const TABS = isPhone ? [["scan", "📷 Сканер"], ["stock", "📦 Запас"], ["issue", "🏷 Выдача"]]
+                       : [["stock", "📦 Запас"], ["issue", "🏷 Выдача"]];
+  let curTab = null;
+  function openTab(t){
+    curTab = t;
+    TABS.forEach(([k]) => { $("tab-" + k).classList.toggle("on", k === t); $("tb-" + k).classList.toggle("on", k === t); });
+    if (t === "scan") startCam(); else stopCam();
+    if (t === "issue") issueOverview();
+  }
+  $("tabs").innerHTML = TABS.map(([k, l]) => `<button id="tb-${k}">${l}</button>`).join("");
+  TABS.forEach(([k]) => $("tb-" + k).onclick = () => openTab(k));
+  if (!isPhone) $("tab-scan").remove();
+
+  // ================= 📦 Запас =================
+  function renderStock(){
+    const box = $("stockBox");
+    if (!D || !D.st) { box.innerHTML = `<div class="card">Данных о запасе нет. Откройте «🏷 Маркировка» кнопкой в боте.</div>`; return; }
+    const st = D.st, f = st.f || [];
+    const total = f.reduce((a, x) => a + x[1], 0);
+    box.innerHTML =
+      `<div class="row" style="margin-top:0"><div class="stat"><b>${total}</b><span>свободных кодов</span></div>
+         <div class="stat"><b>${st.u}</b><span>принято кассой</span></div></div>
+       <div class="row"><div class="stat"><b class="${st.x ? "bad" : ""}">${st.x}</b><span>касса не приняла</span></div>
+         <div class="stat"><b>${st.r}</b><span>показаны, итог не пришёл</span></div></div>
+       <div class="card"><ul class="list">${f.length ? f.map(([n, k]) =>
+          `<li><span>${esc(n)}</span><b class="${k < 3 ? "bad" : ""}">${k}${k < 3 ? " ⚠️" : ""}</b></li>`).join("")
+          : "<li>Запас пуст — отсканируйте коды во вкладке «📷 Сканер».</li>"}</ul></div>
+       ${st.q ? `<div class="msg warn">❓ Товаров без названия: ${st.q} — бот спросит при отправке кодов</div>` : ""}
+       <div class="note">Данные на ${esc(st.t || "")}. Обновляются после каждого ответа бота.</div>`;
+  }
+
+  // ================= 🏷 Выдача =================
+  let P = null, pg = null, shownAll = new Map(), others = [];
+  const code0 = e => "01" + P.g[e[1]] + e[2];
+  function codesFor(name){ return (P.c[name] || []).map(e => ({ i: e[0], code: code0(e) })); }
+
+  async function loadCloud(){
+    const keys = await cs.keys();
+    // бот подтвердил итог (ack) — стираем записи этой выдачи (коды текущей выдачи оставляем в «показанных»)
+    const cur = new Set(P ? Object.values(P.c).flat().map(code0) : []);
+    const ack = new Set((D && D.ack || []).map(safeId));
+    const drop = [], keepSh = {};
+    for (const k of keys) {
+      const m = k.match(/^(pg|sh)_(.+?)(?:_(\d+))?$/);
+      if (!m || !ack.has(m[2])) continue;
+      if (m[1] === "sh") keepSh[k] = true; else drop.push(k);
+    }
+    if (Object.keys(keepSh).length) {
+      const v = await cs.get(Object.keys(keepSh));
+      for (const k of Object.keys(v)) {
+        let lst = []; try { lst = JSON.parse(v[k] || "[]"); } catch(e) {}
+        const left = lst.filter(c => cur.has(c));
+        if (left.length) await cs.set(k, JSON.stringify(left)); else drop.push(k);
+      }
+    }
+    await cs.del(drop);
+    // все показанные коды (с любого устройства) и незаконченные выдачи
+    const keys2 = (await cs.keys()).filter(k => /^(pg|sh)_/.test(k));
+    const vals = await cs.get(keys2);
+    shownAll = new Map(); others = []; pg = null;
+    for (const k of keys2) {
+      if (k.startsWith("sh_")) { try { JSON.parse(vals[k] || "[]").forEach(c => shownAll.set(c, k)); } catch(e) {} }
+      else {
+        let o = null; try { o = JSON.parse(vals[k] || "null"); } catch(e) {}
+        if (!o) continue;
+        if (P && o.pid === safeId(P.id)) pg = o;
+        else if (!ack.has(o.pid) && !o.sent && (o.sh || []).length) others.push(o);
+      }
+    }
+    if (P && !pg) pg = { pid: safeId(P.id), id: P.id, day: P.day, i: 0, cur: {}, ok: [], no: [], sh: [], shc: [], skip: [], rows_ok: [], sent: false };
+  }
+
+  async function savePg(){
+    const ok1 = await cs.set("pg_" + pg.pid, JSON.stringify(pg));
+    let ok2 = true;
+    for (let n = 0; n * 90 < Math.max(pg.shc.length, 1); n++)
+      ok2 = (await cs.set("sh_" + pg.pid + "_" + n, JSON.stringify(pg.shc.slice(n * 90, n * 90 + 90)))) && ok2;
+    return ok1 && ok2;
+  }
+
+  function resultOf(p){
+    const sh = (p.sh || []).filter(i => !p.ok.includes(i) && !p.no.includes(i));
+    return { v: 3, res: { id: p.id, ok: p.ok, no: p.no, sh, rows_ok: p.rows_ok, skip: p.skip } };
+  }
+
+  async function issueOverview(){
+    show("issOverview");
+    const box = $("issOverview");
+    P = D && D.fc || null;
+    box.innerHTML = `<div class="card">Загружаю…</div>`;
+    await loadCloud();
+    let h = "";
+    for (const o of others) {
+      h += `<div class="card"><b>⚠️ Итог выдачи за ${esc(o.day)} не отправлен</b>
+            <div class="note" style="text-align:left">Строк пробито: ${o.rows_ok.length}. Отправьте итог, чтобы бот отметил коды.</div>
+            <button class="main" style="margin-top:8px" data-send="${esc(o.pid)}">📤 Отправить итог за ${esc(o.day)}</button></div>`;
+    }
+    if (!P) {
+      h += `<div class="card"><b>Прогноза для выдачи нет.</b>
+            <div class="note" style="text-align:left">Запросите «🔮 Прогноз инкассации» в боте — он сам передаст строки сюда. Или нажмите кнопку ниже.</div>
+            <button class="main" style="margin-top:10px" id="bReq">🔄 Запросить прогноз</button></div>`;
+      box.innerHTML = h;
+      box.querySelectorAll("[data-send]").forEach(b => b.onclick = () => sendOther(b.dataset.send));
+      if ($("bReq")) $("bReq").onclick = () => send({ v: 3, req: "fc" });
+      return;
+    }
+    const total = P.r.reduce((a, x) => a + x[1], 0);
+    const n = P.r.length;
+    const zero = [], low = [];
+    P.r.forEach(([name], row) => {
+      if (pg.rows_ok.includes(row) || pg.skip.includes(row)) return;
+      const avail = codesFor(name).filter(e => !pg.no.includes(e.i) && (!shownAll.has(e.code) || pg.cur[row] === e.i)).length;
+      if (!avail) zero.push(name); else if (avail < 2) low.push(name);
+    });
+    const doneRows = pg.rows_ok.length + pg.skip.length;
+    h += `<div class="card"><div class="big">🔮 Прогноз за ${esc(P.day)}</div>
+          <div style="margin-top:4px">Строк: <b>${n}</b> · итого <b>${fmt(total)}</b> сум</div>
+          <div class="prog"><i style="width:${Math.round(100 * doneRows / n)}%"></i></div>
+          <div class="note" style="text-align:left">Пройдено строк: ${doneRows} из ${n}</div>
+          ${zero.length ? `<div class="bad" style="margin-top:6px">❌ Нет кодов: ${zero.map(esc).join(", ")}</div>` : ""}
+          ${low.length ? `<div class="warn" style="margin-top:6px">⚠️ Нет запасного кода: ${low.map(esc).join(", ")}</div>` : ""}
+          ${!zero.length && !low.length ? `<div class="ok" style="margin-top:6px">✅ Коды есть на все товары</div>` : ""}</div>`;
+    if (pg.sent) h += `<div class="card ok">📤 Итог отправлен в бот. Ждём подтверждения.</div>
+                       <button class="sec" style="width:100%;margin-top:10px" id="bResend">📤 Отправить итог ещё раз</button>`;
+    else if (pg.i >= n) h += `<button class="main" style="margin-top:10px" id="bSend">📤 Отправить итог в бот</button>`;
+    else h += `<button class="main" style="margin-top:10px" id="bGo">▶ ${pg.i || pg.sh.length ? `Продолжить (строка ${pg.i + 1} из ${n})` : "Выдать маркировку"}</button>`;
+    h += `<div class="note">${cloudOK ? "Прогресс хранится в облаке Telegram — можно продолжить на другом устройстве." : "⚠️ Облако Telegram недоступно — прогресс только на этом устройстве."}</div>`;
+    box.innerHTML = h;
+    box.querySelectorAll("[data-send]").forEach(b => b.onclick = () => sendOther(b.dataset.send));
+    if ($("bGo")) $("bGo").onclick = showLine;
+    if ($("bSend")) $("bSend").onclick = sendResult;
+    if ($("bResend")) $("bResend").onclick = () => send(resultOf(pg));
+  }
+
+  async function sendOther(pid){
+    const o = others.find(x => x.pid === pid);
+    if (!o) return;
+    o.sent = true; await cs.set("pg_" + o.pid, JSON.stringify(o));
+    send(resultOf(o));
+  }
+  async function sendResult(){
+    pg.sent = true;
+    await savePg();
+    send(resultOf(pg));
+  }
+
+  function show(id){ ["issOverview", "issLine", "issNoCode"].forEach(x => $(x).style.display = x === id ? "block" : "none"); }
+
+  function toHri(code){
+    const parts = code.split(GS);
+    const m = parts[0].match(/^01(\d{14})21(.+)$/);
+    if (!m) throw new Error("код не начинается с 01…21");
+    let out = "(01)" + m[1] + "(21)" + m[2];
+    for (const p of parts.slice(1)) {
+      const n = /^(80|31|32|33|34|35|36|39|70|71|72)\d/.test(p) ? 4 : 2;
+      out += "(" + p.slice(0, n) + ")" + p.slice(n);
+    }
+    return out;
+  }
+
+  // нарисовать код и сразу прочитать обратно: true — совпало с сохранённым один в один
+  async function drawDM(code){
+    const w = await ZXingWASM.writeBarcode(toHri(code), { format: "DataMatrix", options: "gs1", forceSquareDataMatrix: true, addQuietZones: false });
+    const s = w.symbol;
+    if (!s || !s.width) throw new Error(w.error || "код не нарисован");
+    const cv = $("dm"), q = 3, k = Math.max(4, Math.floor(380 / (s.width + 2 * q))), size = (s.width + 2 * q) * k;
+    cv.width = cv.height = size;
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#fff"; g.fillRect(0, 0, size, size); g.fillStyle = "#000";
+    for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++)
+      if (s.data[y * s.width + x] === 0) g.fillRect((x + q) * k, (y + q) * k, k, k);
+    const back = await ZXingWASM.readBarcodes(g.getImageData(0, 0, size, size), { formats: ["DataMatrix"], textMode: "Plain" });
+    return back.length === 1 && back[0].isValid && back[0].text === code && back[0].contentType === "GS1";
+  }
+
+  function pick(row){
+    const name = P.r[row][0];
+    if (pg.cur[row] != null && !pg.no.includes(pg.cur[row])) {
+      const e = codesFor(name).find(x => x.i === pg.cur[row]);
+      if (e) return e;
+    }
+    return codesFor(name).find(e => !pg.no.includes(e.i) && !shownAll.has(e.code)) || null;
+  }
+
+  let busyLine = false;
+  async function showLine(){
+    if (busyLine) return; busyLine = true;
+    try {
+      const n = P.r.length;
+      while (true) {
+        if (pg.i >= n) { await savePg(); issueOverview(); return; }
+        const row = pg.i, [name, sum] = P.r[row];
+        const e = pick(row);
+        if (!e) {
+          $("ncName").textContent = name; $("ncPrice").textContent = "💰 " + fmt(sum);
+          show("issNoCode"); return;
+        }
+        if (pg.cur[row] !== e.i) {                         // новый код: сначала записать «показан», потом показать
+          pg.cur[row] = e.i;
+          if (!pg.sh.includes(e.i)) { pg.sh.push(e.i); pg.shc.push(e.code); }
+          shownAll.set(e.code, "sh_" + pg.pid);
+          if (!(await savePg())) { toast("Нет связи с облаком Telegram. Проверьте интернет и нажмите ещё раз."); issueOverview(); return; }
+        }
+        let ok = false;
+        try { ok = await drawDM(e.code); } catch(err) { toast("Код не нарисован: " + err.message); issueOverview(); return; }
+        if (!ok) {                                           // нарисованный код не совпал — не показываем, берём другой
+          pg.no.push(e.i); delete pg.cur[row]; await savePg(); continue;
+        }
+        $("lnNo").textContent = `Строка ${row + 1} из ${n}`;
+        $("lnDay").textContent = P.day;
+        $("lnProg").style.width = Math.round(100 * row / n) + "%";
+        $("lnName").textContent = name;
+        $("lnPrice").textContent = "💰 " + fmt(sum);
+        $("lnMsg").textContent = "1) Отсканируйте код кассой  2) Поставьте цену  3) Нажмите ✅";
+        $("lnMsg").className = "msg";
+        show("issLine");
+        try { tg && tg.HapticFeedback.impactOccurred("light"); } catch(x) {}
+        return;
+      }
+    } finally { busyLine = false; }
+  }
+
+  $("bOk").onclick = async () => {
+    const row = pg.i; if (pg.cur[row] == null) return;
+    pg.ok.push(pg.cur[row]); pg.rows_ok.push(row); pg.i++;
+    await savePg(); beep(true); showLine();
+  };
+  $("bNo").onclick = async () => {
+    const row = pg.i; if (pg.cur[row] == null) return;
+    pg.no.push(pg.cur[row]); delete pg.cur[row];
+    await savePg(); beep(false);
+    showLine().then(() => { $("lnMsg").textContent = "❌ Код отложен навсегда — вот другой код того же товара"; $("lnMsg").className = "msg bad"; });
+  };
+  $("bNet").onclick = () => toast("Код тот же. Включите интернет на кассе и отсканируйте его ещё раз.");
+  $("bSkip").onclick = async () => { pg.skip.push(pg.i); pg.i++; await savePg(); showLine(); };
+  $("bPause").onclick = $("bPause2").onclick = () => issueOverview();
+
+  // ================= 📷 Сканер =================
+  const KEY = "df_mk_queue_v1";
+  const LIMIT = 3900;
+  const OPTS = { formats: ["DataMatrix"], tryHarder: true, tryRotate: true, tryDownscale: true,
+                 maxNumberOfSymbols: 40, textMode: "Plain", returnErrors: true };
+  const video = $("video"), overlay = $("overlay");
+  let queue = [];
+  try { queue = JSON.parse(localStorage.getItem(KEY) || "[]") || []; } catch(e) { queue = []; }
+  const seen = new Set(queue);
+  const lastSeen = new Map();
+  let dups = 0, lastHit = Date.now();
+  function saveQ(){ try { localStorage.setItem(KEY, JSON.stringify(queue)); } catch(e) {} }
+  function showQ(){
+    if (!$("cnt")) return;
+    $("cnt").textContent = queue.length; $("dup").textContent = dups; $("sendBtn").disabled = queue.length === 0;
+  }
+  function say(t, cls){ const m = $("msg"); if (m) { m.textContent = t; m.className = "msg " + (cls || ""); } }
+
   function take(texts){
     const now = Date.now();
     let added = 0, dup = 0, bad = 0;
@@ -137,61 +462,52 @@
       const c = clean(raw);
       if (!isMark(c)) { bad++; continue; }
       const prev = lastSeen.get(c); lastSeen.set(c, now);
-      if (seen.has(c)) {
-        if (!prev || now - prev > 4000) dup++;          // код снова попал в кадр после перерыва — это повтор
-        continue;
-      }
+      if (seen.has(c)) { if (!prev || now - prev > 4000) dup++; continue; }
       seen.add(c); queue.push(c); added++;
     }
-    if (added) { save(); lastHit = now; }
-    dups += dup;
-    show();
+    if (added) { saveQ(); lastHit = now; }
+    dups += dup; showQ();
     if (added) {
       const noGs = queue.slice(-added).filter(c => !c.includes(GS)).length;
       say("✓ +" + added + (added > 1 ? " кода" : " код") + " · всего " + queue.length +
           (noGs ? " (без служебного символа: " + noGs + "!)" : ""), noGs ? "bad" : "ok");
       beep(true);
     } else if (dup) { say("Повтор — этот код уже есть", "bad"); beep(false); }
-    else if (bad && !added) { say("Это не код маркировки", "bad"); }
+    else if (bad) { say("Это не код маркировки", "bad"); }
     return { added, dup, bad };
   }
 
-  // ---------- распознавание ----------
   const work = document.createElement("canvas"), wctx = work.getContext("2d", { willReadFrequently: true });
   const rot = document.createElement("canvas"), rctx = rot.getContext("2d", { willReadFrequently: true });
-
-  function rotated45(src, w, h){                       // повернуть кадр на 45° («ромбик» станет квадратом)
+  function rotated45(src, w, h){
     const d = Math.ceil(Math.hypot(w, h));
     rot.width = d; rot.height = d;
     rctx.fillStyle = "#fff"; rctx.fillRect(0, 0, d, d);
     rctx.save(); rctx.translate(d / 2, d / 2); rctx.rotate(Math.PI / 4); rctx.drawImage(src, -w / 2, -h / 2, w, h); rctx.restore();
     return rctx.getImageData(0, 0, d, d);
   }
-
-  // ok — прочитанные коды; seen — коды, которые видны в кадре, но не читаются (блик, мелко, размыто)
-  async function readAll(imgData){
+  async function readAll(img){
     try {
-      const all = await ZXingWASM.readBarcodes(imgData, OPTS);
+      const all = await ZXingWASM.readBarcodes(img, OPTS);
       return { ok: all.filter(r => r.isValid && r.text), seen: all.filter(r => !r.isValid && r.position) };
     } catch(e) { return { ok: [], seen: [] }; }
   }
-  async function read(imgData){ return (await readAll(imgData)).ok; }
+  async function read(img){ return (await readAll(img)).ok; }
 
-  function drawBoxes(results, vw, vh, seen){
+  function drawBoxes(results, vw, vh, seenR){
     const W = overlay.clientWidth, H = overlay.clientHeight;
     if (overlay.width !== W) overlay.width = W;
     if (overlay.height !== H) overlay.height = H;
     const g = overlay.getContext("2d");
     g.clearRect(0, 0, W, H);
     const list = (results || []).map(r => [r, isMark(clean(r.text)) ? "#2ee07a" : "#ff5a5a"])
-      .concat((seen || []).map(r => [r, "#ffd400"]));               // жёлтая — код виден, но не читается
+      .concat((seenR || []).map(r => [r, "#ffd400"]));
     if (!list.length) return;
-    const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;   // object-fit: cover
+    const s = Math.max(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
     g.lineWidth = 4;
     for (const [r, color] of list) {
       const p = r.position; if (!p) continue;
-      g.strokeStyle = color;
-      g.beginPath();
+      g.strokeStyle = color; g.beginPath();
       [p.topLeft, p.topRight, p.bottomRight, p.bottomLeft].forEach((q, i) => {
         const x = ox + q.x * s, y = oy + q.y * s; i ? g.lineTo(x, y) : g.moveTo(x, y);
       });
@@ -200,7 +516,6 @@
   }
 
   let running = false, stream = null, track = null, frame = 0, busy = false;
-
   async function tick(){
     if (!running) return;
     if (!busy && video.readyState >= 2 && video.videoWidth) {
@@ -213,9 +528,7 @@
         const got = await readAll(wctx.getImageData(0, 0, vw, vh));
         let res = got.ok;
         drawBoxes(res, vw, vh, got.seen);
-        if (!res.length && (++frame % 3 === 0)) {        // ничего не прочитали — пробуем повернуть на 45°
-          res = await read(rotated45(work, vw, vh));
-        }
+        if (!res.length && (++frame % 3 === 0)) res = await read(rotated45(work, vw, vh));
         if (res.length) take(res.map(r => r.text));
         hint(!res.length && got.seen.length > 0);
       } finally { busy = false; }
@@ -223,14 +536,13 @@
     setTimeout(tick, 40);
   }
 
-  // ---------- подсказки ----------
   const TIPS = ["Поднесите телефон ближе к коду", "Наклоните телефон — уберите блик от плёнки",
                 "Не читается? Нажмите «📸 Снимок»", "Держите телефон ровно, без движения 1 секунду"];
   const SMART_TIP = "Код виден, но не читается — поднесите ближе или наклоните телефон от блика";
   let tipI = 0, tipAt = 0, seenSince = 0;
   function hint(seenNotRead){
     const t = $("tip"), now = Date.now();
-    if (seenNotRead) {                                    // код в кадре, но не читается уже ~1 секунду
+    if (seenNotRead) {
       if (!seenSince) seenSince = now;
       if (now - seenSince > 1000) { t.textContent = SMART_TIP; t.style.display = "block"; tipAt = now; return; }
     } else seenSince = 0;
@@ -239,21 +551,20 @@
     t.style.display = "block";
   }
 
-  // ---------- камера ----------
   async function startCam(){
-    if (running) return;
-    if (!window.ZXingWASM) { $("startText").textContent = "Не загрузилась программа чтения кодов. Проверьте интернет и откройте сканер снова."; return; }
+    if (running || !isPhone) return;
+    if (!window.ZXingWASM) { $("startText").textContent = "Не загрузилась программа чтения кодов. Проверьте интернет и откройте снова."; return; }
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch(e) {}
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
         facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     } catch(e) {
       $("startText").textContent = (e && e.name === "NotAllowedError")
-        ? "Нужен доступ к камере. Нажмите кнопку и разрешите камеру для Telegram."
-        : "Нажмите, чтобы включить камеру";
+        ? "Нужен доступ к камере. Нажмите кнопку и разрешите камеру для Telegram." : "Нажмите, чтобы включить камеру";
       $("startBtn").style.display = "inline-block";
       return;
     }
+    if (curTab !== "scan") { stream.getTracks().forEach(t => t.stop()); return; }
     video.srcObject = stream;
     try { await video.play(); } catch(e) {}
     track = stream.getVideoTracks()[0];
@@ -263,79 +574,76 @@
     setupZoom();
     tick();
   }
-
   function stopCam(){
     running = false;
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch(e) {}
+    stream = null;
+    if ($("start")) { $("start").style.display = "flex"; $("startText").textContent = "Включаю камеру…"; }
   }
-
   function setupZoom(){
     try {
       const cap = track.getCapabilities ? track.getCapabilities() : {};
-      if (!cap.zoom || !(cap.zoom.max > cap.zoom.min)) return;      // этот iPhone зум из Telegram не даёт
+      if (!cap.zoom || !(cap.zoom.max > cap.zoom.min)) return;
       const z = $("zoom");
       z.min = cap.zoom.min; z.max = Math.min(cap.zoom.max, 6); z.step = cap.zoom.step || 0.1;
       z.value = (track.getSettings().zoom) || cap.zoom.min;
       $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
-      z.oninput = () => {
-        $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
-        track.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {});
-      };
+      z.oninput = () => { $("zoomVal").textContent = (+z.value).toFixed(1) + "×";
+        track.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {}); };
       $("zoomBox").style.display = "flex";
     } catch(e) {}
   }
 
-  $("startBtn").onclick = startCam;
+  if (isPhone) {
+    $("startBtn").onclick = startCam;
+    $("snapBtn").onclick = () => { $("photo").value = ""; $("photo").click(); };
+    $("photo").onchange = async (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      say("Ищу коды на снимке…", "");
+      let res = [];
+      try { res = (await ZXingWASM.readBarcodes(f, Object.assign({}, OPTS, { maxNumberOfSymbols: 60 }))).filter(r => r.isValid && r.text); } catch(e) {}
+      if (!res.length) {
+        try {
+          const bmp = await createImageBitmap(f);
+          const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+          const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+          const c = document.createElement("canvas"); c.width = w; c.height = h;
+          c.getContext("2d").drawImage(bmp, 0, 0, w, h);
+          res = await read(rotated45(c, w, h));
+        } catch(e) {}
+      }
+      if (!res.length) { say("На снимке коды не найдены. Снимите ближе и ровнее.", "bad"); beep(false); return; }
+      const r = take(res.map(x => x.text));
+      say("На снимке кодов: " + res.length + " · новых " + r.added + (r.dup ? " · уже были " + r.dup : ""), r.added ? "ok" : "bad");
+    };
+    $("undoBtn").onclick = () => {
+      if (!queue.length) return;
+      const c = queue.pop(); seen.delete(c); saveQ(); showQ(); say("Последний код убран", "");
+    };
+    $("sendBtn").onclick = () => {
+      if (!queue.length) return;
+      const part = [];
+      for (const c of queue) {
+        const next = JSON.stringify({ v: 1, c: part.concat([c]), left: 0 });
+        if (new TextEncoder().encode(next).length > LIMIT - 20) break;
+        part.push(c);
+      }
+      const left = queue.length - part.length;
+      queue = queue.slice(part.length); saveQ();
+      stopCam();
+      send({ v: 1, c: part, left });
+    };
+    showQ();
+    if (queue.length) say("Ещё не отправлено в бот: " + queue.length + ". Нажмите «Готово».", "bad");
+  }
 
-  // ---------- 📸 Снимок: фото в полном качестве ----------
-  $("snapBtn").onclick = () => { $("photo").value = ""; $("photo").click(); };
-  $("photo").onchange = async (ev) => {
-    const f = ev.target.files && ev.target.files[0];
-    if (!f) return;
-    if (!window.ZXingWASM) { say("Программа чтения не загрузилась", "bad"); return; }
-    say("Ищу коды на снимке…", "");
-    let res = [];
-    try { res = (await ZXingWASM.readBarcodes(f, Object.assign({}, OPTS, { maxNumberOfSymbols: 60 }))).filter(r => r.isValid && r.text); } catch(e) {}
-    if (!res.length) {
-      try {                                               // не нашли — уменьшить и повернуть на 45°
-        const bmp = await createImageBitmap(f);
-        const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
-        const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
-        const c = document.createElement("canvas"); c.width = w; c.height = h;
-        c.getContext("2d").drawImage(bmp, 0, 0, w, h);
-        res = await read(rotated45(c, w, h));
-      } catch(e) {}
-    }
-    if (!res.length) { say("На снимке коды не найдены. Снимите ближе и ровнее.", "bad"); beep(false); return; }
-    const r = take(res.map(x => x.text));
-    say("На снимке кодов: " + res.length + " · новых " + r.added + (r.dup ? " · уже были " + r.dup : ""), r.added ? "ok" : "bad");
-  };
-
-  $("undoBtn").onclick = () => {
-    if (!queue.length) return;
-    const c = queue.pop(); seen.delete(c); save(); show(); say("Последний код убран", "");
-  };
-
-  $("sendBtn").onclick = () => {
-    if (!queue.length) return;
-    // берём столько кодов, сколько помещается в одно сообщение; остальные ждут следующего раза
-    const part = [];
-    for (const c of queue) {
-      const next = JSON.stringify({ v: 1, c: part.concat([c]), left: 0 });
-      if (new TextEncoder().encode(next).length > LIMIT - 20) break;
-      part.push(c);
-    }
-    const left = queue.length - part.length;
-    const payload = JSON.stringify({ v: 1, c: part, left: left });
-    queue = queue.slice(part.length); save();
-    stopCam();
-    if (tg && tg.sendData) { tg.sendData(payload); }
-    else { say("Откройте сканер через кнопку «🏷 Маркировка» в боте", "bad"); }
-  };
-
-  show();
-  if (queue.length) say("Ещё не отправлено в бот: " + queue.length + ". Нажмите «Готово».", "bad");
-  startCam();                                             // камера включается сама
+  // ================= старт =================
+  (async () => {
+    D = await loadPayload();
+    renderStock();
+    openTab(isPhone ? "scan" : ((D && D.fc) ? "issue" : "stock"));
+  })();
 })();
 </script>
 </body>
